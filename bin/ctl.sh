@@ -41,12 +41,16 @@ ensure_headless() {
       *) HL_DISPLAY="$hd"; return 0 ;;
     esac
   fi
-  # 清理失效的旧进程/旧状态后重新拉起
+  # 清理失效的旧进程/旧状态后重新拉起（仅当旧 pid 确实还是本守护进程时才结束它，避免重启后 pid 被复用误杀）
   if [ -f "$HL_PID_FILE" ]; then
     oldpid=$(cat "$HL_PID_FILE" 2>/dev/null | tr -d ' \r\n')
     case "$oldpid" in
       ''|*[!0-9]*) ;;
-      *) kill "$oldpid" 2>/dev/null ;;
+      *)
+        if [ -d "/proc/$oldpid" ] && grep -q "com.autostart.Headless" "/proc/$oldpid/cmdline" 2>/dev/null; then
+          kill "$oldpid" 2>/dev/null
+        fi
+        ;;
     esac
   fi
   rm -f "$HL_DISPLAY_FILE" "$HL_PID_FILE"
