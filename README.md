@@ -1,0 +1,159 @@
+# 开机自启 App（AutoStart App）
+
+一个带 WebUI 的 **KernelSU 模块**：开机并首次解锁后，按你勾选的顺序自动启动指定 App。
+你可以随时在手机上的 KernelSU 管理器里打开 WebUI，可视化勾选要自启的应用、调整启动延迟、立即测试、查看日志。
+
+![应用页](docs/preview-apps.png)
+
+![显示系统应用开关](docs/preview-sys.png)
+
+![日志页](docs/preview-log.png)
+
+## 功能特性
+
+- **自定义选择 App**：自动扫描本机全部有桌面入口的应用（图标 + 名称 + 包名），支持搜索、「全部 / 已选」筛选，按勾选顺序依次启动
+- **系统应用开关**：应用页有「显示系统应用」开关（状态本地记忆，默认关闭）。关闭时列表只显示用户应用；打开后列出系统应用并带「系统」徽标，可像普通应用一样勾选自启
+  - 系统应用识别：`FLAG_SYSTEM` / `FLAG_UPDATED_SYSTEM_APP`、APK 位于 `/system` `/system_ext` `/product` `/vendor` 等系统分区，以及 HyperOS / MIUI 以数据应用形式装在 `/data/app` 下的预装应用（时钟、日历、相册、手机管家等）
+- **总开关 + 启动延迟**：可一键关闭开机自启；延迟 0–180 秒可调（0 / 5 / 10 / 15 / 30 / 60 秒快捷档）
+- **立即启动测试**：先在 WebUI 里测试当前勾选的应用能否正常拉起，并显示每个 App 的启动结果
+- **运行日志**：记录每次开机 / 手动启动的逐条成功与失败原因，支持刷新、复制、清空
+- **重新扫描应用**：新装了 App 之后点右上角刷新按钮即可重新生成列表，无需重刷模块
+- **兼容锁屏密码**：等待「系统启动完成 + 用户首次解锁」后才开始倒数延迟（有锁屏密码的手机开机完成时用户数据还处于锁定状态，直接 `am start` 会失败）
+- **不拖慢开机**：等待与延迟都在后台子进程里进行，不会阻塞其它模块的 `service.sh`
+- **零额外依赖**：WebUI 是原生 HTML/CSS/JS；应用名称与图标由内置的小 DEX 工具直接向 PackageManager 查询（不依赖 aapt / sqlite3）
+
+## 安装
+
+1. 前往 Releases 下载最新的 `AutoStartApp-KSU-vX.Y.Z.zip`
+2. 打开 KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启手机
+3. 重启并解锁后，打开 KernelSU 管理器 → 模块 → **开机自启 App** → **WebUI**
+   - 首次安装会自动生成应用列表与图标（约 20 秒）
+4. 在「应用」页勾选要自启的 App → 设置延迟 → 点「保存配置」
+5. 下次开机生效；也可以点「立即启动」马上测试
+
+> 也可以直接在仓库页面点 `Code → Download ZIP` 下载源码包（根目录即模块本体），在 KernelSU 管理器中同样可以刷入；
+> 应用列表与图标会在安装时自动生成。
+
+## 使用说明（WebUI）
+
+| 区域 | 说明 |
+| --- | --- |
+| 开机自启（总开关） | 关闭后开机不会启动任何应用 |
+| 启动延迟 | 系统启动完成并解锁后，再等待的秒数；到时间后依次启动已选 App（间隔约 2 秒） |
+| 搜索 / 全部 / 已选 | 按名称或包名搜索；切到「已选」可核对当前选择及顺序（已选的系统应用始终可见） |
+| 显示系统应用 | 开关。关闭时「全部」只列用户应用；打开后列出系统应用并显示「系统」徽标，可勾选加入自启。开关状态保存在 WebUI 本地 |
+| 立即启动 | 先静默保存当前配置，然后立刻把已选 App 全部启动一遍并显示结果 |
+| 保存配置 | 写入配置，下次开机生效 |
+| 日志页 | 查看每次开机 / 手动启动的逐条结果；可刷新、复制、清空 |
+| 右上角刷新按钮 | 重新扫描已安装应用并生成图标（约 20 秒） |
+
+## 配置文件与数据
+
+- 配置：`/data/adb/autostart_app/config.conf`
+- 日志：`/data/adb/autostart_app/autostart.log`
+- 应用列表与图标（WebUI 用）：`webroot/apps.json`、`webroot/icons/`（安装 / 刷新时自动生成，不随仓库提供）
+
+```ini
+# AutoStart App 配置
+enable=1
+delay=15
+pkg=com.ss.android.ugc.aweme
+pkg=com.tencent.mm
+```
+
+- `enable`：`1` = 开机自启开启，`0` = 关闭
+- `delay`：启动延迟（秒），0–180
+- `pkg`：可写多行，按顺序依次启动
+
+## 工作原理
+
+- `service.sh`
+  1. 启动后立即把自己放进后台子进程；
+  2. 等 `sys.boot_completed=1`（最长 10 分钟）；
+  3. 读配置：总开关关闭则写日志退出；
+  4. 等用户解锁（`sys.user.0.ce_available=true`，旧系统回退查 `dumpsys user` 的 `RUNNING_UNLOCKED`，最长 30 分钟）；
+  5. `sleep delay` 秒后调用 `bin/ctl.sh run boot`。
+- `bin/ctl.sh`
+  - 子命令：`status` / `get` / `save <base64>` / `run [boot|manual]` / `log` / `clearlog` / `refresh`；所有输出都压成单行（WebUI 的同步 `ksu.exec` 只返回最后一行）。
+  - 启动单个 App：`cmd package resolve-activity --brief <pkg>` 解析入口 → `am start --user 0 -n <component>`，失败则回退 `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`。
+  - `refresh`：调用 DEX 工具重新生成 `webroot/apps.json` 与图标。
+- `bin/applist.dex`（源码 `tools/AppList.java`）
+  - 用 `app_process` 运行：`CLASSPATH=applist.dex /system/bin/app_process /system/bin com.autostart.AppList <outJson> <iconDir> 96`
+  - 通过隐藏 API 反射（`VMRuntime.setHiddenApiExemptions`、`ActivityThread.systemMain()`）拿到系统 Context / PackageManager；
+  - 遍历 `PackageManager.getInstalledApplications` 里所有有桌面启动入口的应用，输出 `{"apps":[{"p":包名,"n":标签,"s":系统标记,"i":"图标文件名"}]}`，并把图标绘制成 96px PNG；
+  - 系统标记 `s=1` 的判定：`FLAG_SYSTEM` / `FLAG_UPDATED_SYSTEM_APP`，或 APK 位于 `/system` `/system_ext` `/product` `/vendor` `/odm` `/mi_ext` `/cust` `/preload` `/oem` 分区，或包名在 HyperOS / MIUI 预装清单 `/data/app/preinstall_package_path` 中，或装在 `/data/app/<固定目录名>/`（非普通安装的 `/data/app/~~随机串==/`，如 `MIUIDeskClock`、`MIUICalendar`）；
+  - 图标读取走多级回退：`res.getDrawable(id, null)` → `getDrawable(id, newTheme())` → `getDrawableForDensity(id, 480, null)` → `ai.loadIcon(pm)` → 默认图标（新版系统上第一种常抛 `NotFoundException`；部分自适应图标只能按密度取到），并跳过 MIUI `SymbolDrawable`（在 `app_process` 里绘制会触发 native 崩溃，WebUI 中这类应用显示首字母占位图标）。
+- `webroot/`：WebUI（`index.html` / `style.css` / `app.js`），通过 KernelSU WebUI 注入的 `ksu.exec()` 调用 `ctl.sh`；「显示系统应用」开关只做前端过滤与 `localStorage` 记忆，不改 `config.conf`，已选中的系统应用照常自启。
+
+## 目录结构
+
+```
+AutoStartApp-KSU/
+├─ module.prop            # 模块信息（id=autostart_app）
+├─ customize.sh           # 安装脚本：建默认配置、设权限、缺 apps.json 时现场生成
+├─ service.sh             # 开机逻辑：等 boot_completed + 解锁 → 延迟 → ctl.sh run boot
+├─ uninstall.sh           # 卸载时清理 /data/adb/autostart_app
+├─ bin/
+│  ├─ ctl.sh              # 控制脚本（WebUI 与 service.sh 共用）
+│  └─ applist.dex         # 应用列表 / 图标生成工具（由 tools/AppList.java 编译）
+├─ webroot/               # WebUI
+│  ├─ index.html
+│  ├─ style.css
+│  └─ app.js
+├─ tools/
+│  └─ AppList.java        # DEX 工具源码
+└─ docs/                  # README 截图
+```
+
+## 重新编译 applist.dex（可选）
+
+需要 JDK 17、Android SDK（`android.jar`，API 26+ 即可）与 r8 / D8。
+
+```bash
+# 1) 编译
+javac -source 8 -target 8 -bootclasspath android.jar -d classes tools/AppList.java
+
+# 2) D8 生成 dex（注意把内部类 AppList$AppEntry 一起传入）
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib android.jar --output dexout \
+  classes/com/autostart/AppList.class classes/com/autostart/AppList\$AppEntry.class
+
+# 3) 替换
+cp dexout/classes.dex bin/applist.dex
+```
+
+## 打包
+
+模块 zip 的根目录需要直接是 `module.prop` 等文件：
+
+```bash
+cd AutoStartApp-KSU
+zip -r ../AutoStartApp-KSU-v1.1.0.zip . \
+  -x "docs/*" "tools/*" "README.md" ".gitignore" "webroot/apps.json" "webroot/icons/*"
+```
+
+## 更新日志
+
+- **v1.1.0**
+  - 新增「显示系统应用」开关：打开后列表显示系统应用（带「系统」徽标）并可勾选自启；默认关闭只显示用户应用
+  - 系统应用识别增强：除 `FLAG_SYSTEM` 外，支持系统分区路径与 HyperOS / MIUI `/data/app` 预装应用（时钟、日历、相册、手机管家等）
+- **v1.0.0**
+  - 首个版本：WebUI 选择应用、总开关 + 延迟、立即启动测试、日志、等待解锁后自启
+
+## 已验证环境
+
+- 设备 1：Xiaomi 24031PN0DC（aurorapro），Android 17 / HyperOS 4.0
+  - KernelSU 3.3.2（SukiSU，uapi 7），WebUI 通过 `ksu.exec` 桥接
+  - 实测：重启后在首次解锁约 18 秒（解锁后等待 3 秒 + 延迟 15 秒）自动依次拉起「时钟」→「设置」，日志记录 `成功 2 个，失败 0 个`
+- 设备 2：Redmi K50（22041211AC / rubens），Android 17 / HyperOS 4.0（OS4.0.5.0）
+  - v1.1.0 的 DEX 扫描实测：共 138 个可启动应用，其中系统应用 20 个（8 个系统分区应用 + 12 个 `/data/app` 预装应用）；刷新约 5 秒，生成 136 个图标（2 个使用 MIUI `SymbolDrawable` 的应用跳过，显示首字母占位）
+  - WebUI 的开关交互（列表过滤、系统徽标、localStorage 记忆、搜索空状态提示、「已选」页签）通过无头浏览器 + mock `ksu` 验证
+
+## 已知限制 / 注意
+
+- WebUI 依赖 KernelSU（SukiSU 等衍生版）提供的 WebUI 环境（`ksu.exec`）；Magisk / APatch 不在支持范围
+- 有锁屏密码的设备：开机完成后必须至少解锁一次，模块才会开始倒数延迟
+- 部分系统 / 厂商对后台弹出 Activity 有额外限制（HyperOS 4 实测正常）
+
+## 免责声明
+
+本项目按「现状」提供，仅供学习与个人使用。修改系统开机行为前请自行评估风险，因使用本模块造成的任何问题由使用者自行承担。
