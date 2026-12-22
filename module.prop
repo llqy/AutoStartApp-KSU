@@ -1,6 +1,6 @@
 id=autostart_app
 name=开机自启 App
-version=v1.2.0
-versionCode=3
+version=v1.3.0
+versionCode=4
 author=Doubao
-description=开机完成后自动启动自选应用；WebUI 可勾选应用（支持系统应用 / 隐藏系统组件开关）、设置启动延迟、立即测试并查看日志。
+description=开机完成后自动启动自选应用；可静默启动（隐藏虚拟屏幕运行，手机屏幕不显示界面）；WebUI 可勾选应用（支持系统应用 / 隐藏系统组件开关）、设置启动延迟、立即测试并查看日志。
