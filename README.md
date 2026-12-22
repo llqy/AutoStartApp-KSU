@@ -14,6 +14,7 @@
 - **自定义选择 App**：自动扫描本机全部有桌面入口的应用（图标 + 名称 + 包名），支持搜索、「全部 / 已选」筛选，按勾选顺序依次启动
 - **系统应用开关**：应用页有「显示系统应用」开关（状态本地记忆，默认关闭）。关闭时列表只显示用户应用；打开后列出系统应用并带「系统」徽标，可像普通应用一样勾选自启
   - 系统应用识别：`FLAG_SYSTEM` / `FLAG_UPDATED_SYSTEM_APP`、APK 位于 `/system` `/system_ext` `/product` `/vendor` 等系统分区，以及 HyperOS / MIUI 以数据应用形式装在 `/data/app` 下的预装应用（时钟、日历、相册、手机管家等）
+  - **隐藏系统入口**：打开开关后，还会列出没有桌面图标、但有界面入口（`ACTION_MAIN` 活动）的系统组件，带青绿色「系统组件」徽标，例如「音质音效」`com.miui.misound/.HeadsetSettingsActivity`、小米账号、手机管家、小米云服务、通知管理等；勾选后按完整组件名直接启动
 - **总开关 + 启动延迟**：可一键关闭开机自启；延迟 0–180 秒可调（0 / 5 / 10 / 15 / 30 / 60 秒快捷档）
 - **立即启动测试**：先在 WebUI 里测试当前勾选的应用能否正常拉起，并显示每个 App 的启动结果
 - **运行日志**：记录每次开机 / 手动启动的逐条成功与失败原因，支持刷新、复制、清空
@@ -40,8 +41,8 @@
 | --- | --- |
 | 开机自启（总开关） | 关闭后开机不会启动任何应用 |
 | 启动延迟 | 系统启动完成并解锁后，再等待的秒数；到时间后依次启动已选 App（间隔约 2 秒） |
-| 搜索 / 全部 / 已选 | 按名称或包名搜索；切到「已选」可核对当前选择及顺序（已选的系统应用始终可见） |
-| 显示系统应用 | 开关。关闭时「全部」只列用户应用；打开后列出系统应用并显示「系统」徽标，可勾选加入自启。开关状态保存在 WebUI 本地 |
+| 搜索 / 全部 / 已选 | 按名称、包名或组件名搜索；切到「已选」可核对当前选择及顺序（已选的系统应用与隐藏组件始终可见） |
+| 显示系统应用 | 开关。关闭时「全部」只列用户应用；打开后列出系统应用（「系统」徽标）和无桌面图标的隐藏系统入口（「系统组件」徽标），可勾选加入自启。开关状态保存在 WebUI 本地 |
 | 立即启动 | 先静默保存当前配置，然后立刻把已选 App 全部启动一遍并显示结果 |
 | 保存配置 | 写入配置，下次开机生效 |
 | 日志页 | 查看每次开机 / 手动启动的逐条结果；可刷新、复制、清空 |
@@ -63,7 +64,7 @@ pkg=com.tencent.mm
 
 - `enable`：`1` = 开机自启开启，`0` = 关闭
 - `delay`：启动延迟（秒），0–180
-- `pkg`：可写多行，按顺序依次启动
+- `pkg`：可写多行，按顺序依次启动。普通应用写包名（如 `com.tencent.mm`）；隐藏系统入口写完整组件名（包名/活动名，如 `com.miui.misound/.HeadsetSettingsActivity`），WebUI 勾选后会自动按此格式写入，无需手动编辑
 
 ## 工作原理
 
@@ -75,12 +76,15 @@ pkg=com.tencent.mm
   5. `sleep delay` 秒后调用 `bin/ctl.sh run boot`。
 - `bin/ctl.sh`
   - 子命令：`status` / `get` / `save <base64>` / `run [boot|manual]` / `log` / `clearlog` / `refresh`；所有输出都压成单行（WebUI 的同步 `ksu.exec` 只返回最后一行）。
-  - 启动单个 App：`cmd package resolve-activity --brief <pkg>` 解析入口 → `am start --user 0 -n <component>`，失败则回退 `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`。
+  - 启动单个 App：配置值含 `/`（隐藏系统入口的组件名）时直接 `am start --user 0 -n <组件>`；普通包名先用 `cmd package resolve-activity --brief <pkg>` 解析入口 → `am start --user 0 -n <component>`，失败则回退 `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`（组件名不回退 monkey）。
+  - `save` 校验：`pkg` 行允许 `[A-Za-z0-9._/$]`，兼容普通包名与 `包名/.活动名` 组件名。
   - `refresh`：调用 DEX 工具重新生成 `webroot/apps.json` 与图标。
 - `bin/applist.dex`（源码 `tools/AppList.java`）
   - 用 `app_process` 运行：`CLASSPATH=applist.dex /system/bin/app_process /system/bin com.autostart.AppList <outJson> <iconDir> 96`
   - 通过隐藏 API 反射（`VMRuntime.setHiddenApiExemptions`、`ActivityThread.systemMain()`）拿到系统 Context / PackageManager；
   - 遍历 `PackageManager.getInstalledApplications` 里所有有桌面启动入口的应用，输出 `{"apps":[{"p":包名,"n":标签,"s":系统标记,"i":"图标文件名"}]}`，并把图标绘制成 96px PNG；
+  - 隐藏系统入口：对没有桌面启动入口（`getLaunchIntentForPackage` 为 null）的系统应用，再用 `ACTION_MAIN` 查询其可导出活动作为候选入口，跳过默认桌面自身、非 `exported` 以及 Debug / Transparent / Trampoline / Router / ConfirmDialog 等无界面类，名称取活动标签或应用名；有合适入口时追加条目 `{"p":包名,"n":标签,"s":1,"i":"图标文件名","c":"包名/.活动名"}`，WebUI 以 `c`（组件名）作为该条目的唯一标识并直接按组件名启动；
+  - 扫描完成后在 `refresh.log` 记录一行统计：`OK apps=N sys=S hidden=H icons=I ms=M`（`hidden` 为隐藏系统入口数）；
   - 系统标记 `s=1` 的判定：`FLAG_SYSTEM` / `FLAG_UPDATED_SYSTEM_APP`，或 APK 位于 `/system` `/system_ext` `/product` `/vendor` `/odm` `/mi_ext` `/cust` `/preload` `/oem` 分区，或包名在 HyperOS / MIUI 预装清单 `/data/app/preinstall_package_path` 中，或装在 `/data/app/<固定目录名>/`（非普通安装的 `/data/app/~~随机串==/`，如 `MIUIDeskClock`、`MIUICalendar`）；
   - 图标读取走多级回退：`res.getDrawable(id, null)` → `getDrawable(id, newTheme())` → `getDrawableForDensity(id, 480, null)` → `ai.loadIcon(pm)` → 默认图标（新版系统上第一种常抛 `NotFoundException`；部分自适应图标只能按密度取到），并跳过 MIUI `SymbolDrawable`（在 `app_process` 里绘制会触发 native 崩溃，WebUI 中这类应用显示首字母占位图标）。
 - `webroot/`：WebUI（`index.html` / `style.css` / `app.js`），通过 KernelSU WebUI 注入的 `ksu.exec()` 调用 `ctl.sh`；「显示系统应用」开关只做前端过滤与 `localStorage` 记忆，不改 `config.conf`，已选中的系统应用照常自启。
@@ -113,9 +117,10 @@ AutoStartApp-KSU/
 # 1) 编译
 javac -source 8 -target 8 -bootclasspath android.jar -d classes tools/AppList.java
 
-# 2) D8 生成 dex（注意把内部类 AppList$AppEntry 一起传入）
+# 2) D8 生成 dex（注意把内部类 AppList$AppEntry、AppList$HiddenEntry 一起传入）
 java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --lib android.jar --output dexout \
-  classes/com/autostart/AppList.class classes/com/autostart/AppList\$AppEntry.class
+  classes/com/autostart/AppList.class classes/com/autostart/AppList\$AppEntry.class \
+  classes/com/autostart/AppList\$HiddenEntry.class
 
 # 3) 替换
 cp dexout/classes.dex bin/applist.dex
@@ -127,12 +132,17 @@ cp dexout/classes.dex bin/applist.dex
 
 ```bash
 cd AutoStartApp-KSU
-zip -r ../AutoStartApp-KSU-v1.1.0.zip . \
+zip -r ../AutoStartApp-KSU-v1.2.0.zip . \
   -x "docs/*" "tools/*" "README.md" ".gitignore" "webroot/apps.json" "webroot/icons/*"
 ```
 
 ## 更新日志
 
+- **v1.2.0**
+  - 新增「隐藏系统入口」支持：打开「显示系统应用」开关后，额外列出没有桌面图标但有界面入口的系统组件（如「音质音效」`com.miui.misound/.HeadsetSettingsActivity`、小米账号、手机管家、小米云服务等），带青绿色「系统组件」徽标，可勾选自启
+  - `ctl.sh` 支持按完整组件名（`包名/.活动名`）直接 `am start` 启动隐藏入口；配置仍为 `pkg=` 行，兼容已有配置
+  - WebUI 以组件名作为隐藏条目的唯一标识：搜索（名称 / 包名 / 组件名）、勾选、保存、「已选」页签、立即启动结果均支持
+  - `refresh.log` 统计增加 `hidden=` 字段（隐藏系统入口数量）
 - **v1.1.0**
   - 新增「显示系统应用」开关：打开后列表显示系统应用（带「系统」徽标）并可勾选自启；默认关闭只显示用户应用
   - 系统应用识别增强：除 `FLAG_SYSTEM` 外，支持系统分区路径与 HyperOS / MIUI `/data/app` 预装应用（时钟、日历、相册、手机管家等）
@@ -144,6 +154,8 @@ zip -r ../AutoStartApp-KSU-v1.1.0.zip . \
 - 设备 1：Xiaomi 24031PN0DC（aurorapro），Android 17 / HyperOS 4.0
   - KernelSU 3.3.2（SukiSU，uapi 7），WebUI 通过 `ksu.exec` 桥接
   - 实测：重启后在首次解锁约 18 秒（解锁后等待 3 秒 + 延迟 15 秒）自动依次拉起「时钟」→「设置」，日志记录 `成功 2 个，失败 0 个`
+  - v1.2.0 的 DEX 扫描实测：共 577 个可启动条目（550 个用户应用 + 27 个系统应用/组件，其中 19 个为无桌面图标的隐藏系统入口，如「音质音效」`com.miui.misound/.HeadsetSettingsActivity`）；生成 576 个图标，约 19 秒
+  - v1.2.0 隐藏入口的开关过滤、勾选、保存（写入组件名）、「已选」页签、立即启动结果弹窗与配置回显通过无头浏览器 + mock `ksu` 验证
 - 设备 2：Redmi K50（22041211AC / rubens），Android 17 / HyperOS 4.0（OS4.0.5.0）
   - v1.1.0 的 DEX 扫描实测：共 138 个可启动应用，其中系统应用 20 个（8 个系统分区应用 + 12 个 `/data/app` 预装应用）；刷新约 5 秒，生成 136 个图标（2 个使用 MIUI `SymbolDrawable` 的应用跳过，显示首字母占位）
   - WebUI 的开关交互（列表过滤、系统徽标、localStorage 记忆、搜索空状态提示、「已选」页签）通过无头浏览器 + mock `ksu` 验证
