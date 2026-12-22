@@ -96,7 +96,7 @@ pkg=com.tencent.mm
     - 通过隐藏 API 反射拿到系统 Context 与 `DisplayManager`，用 `ImageReader`（540×1200 RGBA_8888，默认 dpi 240）的 Surface 作为虚拟屏幕画面缓冲，并常驻消费、丢弃每一帧；
     - `DisplayManager.createVirtualDisplay("autostart-headless", w, h, dpi, surface, VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)` 创建隐藏虚拟屏幕（不镜像物理屏幕、不出现在投屏列表），拿到 displayId 后先写 pid 文件再写 display 文件，随后主线程常驻保活；
     - 标准流全部重定向到 `headless.log`，不占用调用方输出管道；
-    - `ctl.sh` 在每次启动前校验 `/proc/<pid>/cmdline` 确认守护进程存活，失效时自动清理并重新创建。
+    - `ctl.sh` 在每次启动前校验 `/proc/<pid>/cmdline` 确认守护进程存活，失效时自动清理并重新创建（清理旧 PID 前同样校验 cmdline，避免重启后 PID 被复用误杀无关进程）。
   - 用 `app_process` 运行：`CLASSPATH=applist.dex /system/bin/app_process /system/bin com.autostart.AppList <outJson> <iconDir> 96`
   - 通过隐藏 API 反射（`VMRuntime.setHiddenApiExemptions`、`ActivityThread.systemMain()`）拿到系统 Context / PackageManager；
   - 遍历 `PackageManager.getInstalledApplications` 里所有有桌面启动入口的应用，输出 `{"apps":[{"p":包名,"n":标签,"s":系统标记,"i":"图标文件名"}]}`，并把图标绘制成 96px PNG；
