@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
+<title>开机自启 App</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15.5v2A3.5 3.5 0 0 0 7.5 21h9a3.5 3.5 0 0 0 3.5-3.5v-2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="brand-txt">
+        <h1>开机自启</h1>
+        <p>KernelSU 模块 · 自启动管理</p>
+      </div>
+    </div>
+    <button id="btnRefreshApps" class="icon-btn" title="重新扫描应用列表" aria-label="重新扫描应用列表">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+
+  <div id="bridgeWarn" class="banner hidden">
+    当前页面不在 KernelSU WebUI 环境中，无法读取或保存配置。请从 KernelSU 管理器的模块页面打开本 WebUI。
+  </div>
+
+  <nav class="tabs" id="tabs" role="tablist">
+    <button class="tab active" data-tab="apps" role="tab">应用</button>
+    <button class="tab" data-tab="log" role="tab">日志</button>
+  </nav>
+
+  <!-- ============ 应用页 ============ -->
+  <section id="tab-apps" class="tab-pane active">
+
+    <div class="card status-card">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">开机自启</div>
+          <div class="row-sub">总开关，关闭后开机不会启动任何应用</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chkEnable">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">启动延迟</div>
+          <div class="row-sub">开机完成后等待的时间，再依次拉起应用</div>
+        </div>
+        <div class="delay-box">
+          <input id="inpDelay" type="number" min="0" max="180" step="1" inputmode="numeric" aria-label="启动延迟秒数">
+          <span>秒</span>
+        </div>
+      </div>
+
+      <div class="chips" id="delayChips">
+        <button class="chip" data-sec="0">0 秒</button>
+        <button class="chip" data-sec="5">5 秒</button>
+        <button class="chip" data-sec="10">10 秒</button>
+        <button class="chip" data-sec="15">15 秒</button>
+        <button class="chip" data-sec="30">30 秒</button>
+        <button class="chip" data-sec="60">60 秒</button>
+      </div>
+
+      <div class="summary" id="summaryLine">正在读取配置…</div>
+    </div>
+
+    <div class="list-tools">
+      <div class="search">
+        <svg class="search-ico" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.2-3.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="inpSearch" type="search" placeholder="搜索应用名称或包名" autocomplete="off" autocorrect="off" spellcheck="false">
+        <button id="btnClearSearch" class="clear-btn hidden" aria-label="清空搜索">×</button>
+      </div>
+      <div class="seg" id="segFilter">
+        <button class="seg-btn active" data-filter="all">全部</button>
+        <button class="seg-btn" data-filter="selected">已选 <span id="segCount">0</span></button>
+      </div>
+    </div>
+
+    <div class="sys-bar" id="sysBar">
+      <div class="sys-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5" stroke="currentColor" stroke-width="2"/><path d="M8 9.5h8M8 13h5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="sys-main">
+        <div class="sys-title">显示系统应用</div>
+        <div class="sys-sub" id="sysSub">打开后可选择系统预装应用</div>
+      </div>
+      <label class="switch sm">
+        <input type="checkbox" id="chkSys" aria-label="显示系统应用">
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="list-meta"><span id="listMeta">正在加载应用列表…</span></div>
+    <div id="appList" class="app-list"></div>
+    <div id="listEmpty" class="empty hidden">没有匹配的应用</div>
+
+  </section>
+
+  <!-- ============ 日志页 ============ -->
+  <section id="tab-log" class="tab-pane">
+    <div class="card log-card">
+      <div class="log-head">
+        <div>
+          <div class="row-title">运行日志</div>
+          <div class="row-sub">记录每次开机自启 / 手动启动的结果</div>
+        </div>
+        <div class="log-actions">
+          <button id="btnLogRefresh" class="btn ghost small">刷新</button>
+          <button id="btnLogCopy" class="btn ghost small">复制</button>
+          <button id="btnLogClear" class="btn ghost small danger">清空</button>
+        </div>
+      </div>
+      <pre id="logBox" class="log-box">正在读取…</pre>
+    </div>
+  </section>
+
+  <div class="spacer"></div>
+
+  <footer id="actionBar" class="action-bar">
+    <div class="action-info">
+      <span id="selCount">已选 0 个</span>
+      <span class="action-tip">按勾选顺序启动</span>
+    </div>
+    <div class="action-btns">
+      <button id="btnRun" class="btn outline">立即启动</button>
+      <button id="btnSave" class="btn primary">保存配置</button>
+    </div>
+  </footer>
+
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<div id="overlay" class="overlay hidden">
+  <div class="overlay-box">
+    <div class="spinner"></div>
+    <div id="overlayText" class="overlay-text">处理中…</div>
+  </div>
+</div>
+
+<div id="resultModal" class="modal hidden">
+  <div class="modal-box">
+    <div id="resultTitle" class="modal-title">启动结果</div>
+    <div id="resultBody" class="result-list"></div>
+    <button id="btnResultOk" class="btn primary block">好的</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
