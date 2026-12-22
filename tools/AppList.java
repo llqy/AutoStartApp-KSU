@@ -2,8 +2,10 @@ package com.autostart;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -33,6 +35,10 @@ import java.util.Set;
  * The "system" flag covers both classic system-partition apps and
  * vendor preinstalled data-apps (MIUI / HyperOS installs e.g. 时钟、日历、相册
  * under /data/app/<NamedDir>/ instead of /data/app/~~random==/).
+ *
+ * 除普通可启动应用外，还会收录系统自带、但没有桌面图标（无 LAUNCHER 入口）的隐藏入口，
+ * 例如「音质音效」com.miui.misound/.HeadsetSettingsActivity。
+ * 这类条目的 JSON 里多一个 "c" 字段（完整组件名 pkg/.Activity），启动时按组件名直接拉起。
  */
 public class AppList {
 
@@ -40,6 +46,12 @@ public class AppList {
     private static final String[] SYSTEM_PREFIXES = {
             "/system/", "/system_ext/", "/product/", "/vendor/", "/odm/",
             "/mi_ext/", "/cust/", "/preload/", "/oem/"
+    };
+
+    /** 隐藏入口候选里要跳过的活动类名关键字（调试页、透明中转、彩蛋等，不是给用户用的入口） */
+    private static final String[] HIDDEN_SKIP_CLASS = {
+            "Debug", "Transparent", "Trampoline", "Router", "Dessert",
+            "Somnambulator", "ConfirmDialog", "Monkey"
     };
 
     public static void main(String[] args) {
@@ -63,6 +75,16 @@ public class AppList {
             int icons = 0;
             Set<String> preinstall = loadPreinstallPackages();
 
+            String homePkg = "";
+            try {
+                Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+                homeIntent.addCategory(Intent.CATEGORY_HOME);
+                ResolveInfo hr = pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                if (hr != null && hr.activityInfo != null && hr.activityInfo.packageName != null) {
+                    homePkg = hr.activityInfo.packageName;
+                }
+            } catch (Throwable ignored) {}
+
             File iconFolder = null;
             if (!iconDir.isEmpty()) {
                 iconFolder = new File(iconDir);
@@ -76,18 +98,26 @@ public class AppList {
                     if (apps.containsKey(pkg)) continue;
 
                     Intent launch = pm.getLaunchIntentForPackage(pkg);
-                    if (launch == null) continue;
-
-                    String label;
-                    try {
-                        CharSequence cs = pm.getApplicationLabel(ai);
-                        label = cs == null ? pkg : cs.toString().trim();
-                    } catch (Throwable t) {
-                        label = pkg;
-                    }
-                    if (label == null || label.isEmpty()) label = pkg;
-
                     boolean system = isSystemApp(ai, preinstall);
+                    String comp = "";
+                    String label;
+
+                    if (launch == null) {
+                        // 没有桌面入口：只有系统应用里、带 MAIN 活动的隐藏入口才收录（如 音质音效）
+                        if (!system) continue;
+                        HiddenEntry he = findHiddenEntry(pm, pkg, ai, homePkg);
+                        if (he == null) continue;
+                        comp = he.comp;
+                        label = he.label;
+                    } else {
+                        try {
+                            CharSequence cs = pm.getApplicationLabel(ai);
+                            label = cs == null ? pkg : cs.toString().trim();
+                        } catch (Throwable t) {
+                            label = pkg;
+                        }
+                        if (label == null || label.isEmpty()) label = pkg;
+                    }
 
                     String iconName = safeName(pkg) + ".png";
                     boolean iconOk = false;
@@ -118,7 +148,7 @@ public class AppList {
                         }
                     }
 
-                    apps.put(pkg, new AppEntry(pkg, label, system, iconOk ? iconName : ""));
+                    apps.put(pkg, new AppEntry(pkg, label, system, iconOk ? iconName : "", comp));
                 } catch (Throwable ignored) {
                 }
             }
@@ -136,6 +166,10 @@ public class AppList {
                 sb.append(",\"s\":").append(e.system ? 1 : 0);
                 sb.append(",\"i\":");
                 jsonStr(sb, e.icon);
+                if (e.comp != null && !e.comp.isEmpty()) {
+                    sb.append(",\"c\":");
+                    jsonStr(sb, e.comp);
+                }
                 sb.append('}');
             }
             sb.append("]}");
@@ -149,8 +183,12 @@ public class AppList {
 
             long ms = System.currentTimeMillis() - t0;
             int sysCount = 0;
-            for (AppEntry e : apps.values()) if (e.system) sysCount++;
-            System.err.println("OK apps=" + apps.size() + " sys=" + sysCount + " icons=" + icons + " ms=" + ms);
+            int hidCount = 0;
+            for (AppEntry e : apps.values()) {
+                if (e.system) sysCount++;
+                if (e.comp != null && !e.comp.isEmpty()) hidCount++;
+            }
+            System.err.println("OK apps=" + apps.size() + " sys=" + sysCount + " hidden=" + hidCount + " icons=" + icons + " ms=" + ms);
         } catch (Throwable t) {
             t.printStackTrace();
             System.exit(1);
@@ -273,13 +311,93 @@ public class AppList {
         final String label;
         final boolean system;
         final String icon;
+        final String comp; // 隐藏入口的组件名（pkg/.Activity），普通应用为 ""
 
-        AppEntry(String pkg, String label, boolean system, String icon) {
+        AppEntry(String pkg, String label, boolean system, String icon, String comp) {
             this.pkg = pkg;
             this.label = label;
             this.system = system;
             this.icon = icon;
+            this.comp = comp == null ? "" : comp;
         }
+    }
+
+    private static class HiddenEntry {
+        final String comp;
+        final String label;
+
+        HiddenEntry(String comp, String label) {
+            this.comp = comp;
+            this.label = label;
+        }
+    }
+
+    /**
+     * 在系统包里找一个「隐藏入口」：没有 LAUNCHER 入口（桌面无图标），但有 MAIN 活动，
+     * 例如 音质音效 com.miui.misound/.HeadsetSettingsActivity。
+     * 返回组件名 + 该活动的名称（取不到时退回应用名）；没有合适入口时返回 null。
+     */
+    private static HiddenEntry findHiddenEntry(PackageManager pm, String pkg, ApplicationInfo ai, String homePkg) {
+        if (homePkg != null && homePkg.equals(pkg)) return null; // 桌面本身不算
+
+        List<ResolveInfo> list;
+        try {
+            Intent mi = new Intent(Intent.ACTION_MAIN);
+            mi.setPackage(pkg);
+            list = pm.queryIntentActivities(mi, 0);
+        } catch (Throwable t) {
+            return null;
+        }
+        if (list == null || list.isEmpty()) return null;
+
+        for (ResolveInfo ri : list) {
+            try {
+                ActivityInfo act = ri == null ? null : ri.activityInfo;
+                if (act == null || act.name == null) continue;
+                if (!act.exported) continue;
+
+                boolean skip = false;
+                for (String kw : HIDDEN_SKIP_CLASS) {
+                    if (act.name.contains(kw)) { skip = true; break; }
+                }
+                if (skip) continue;
+
+                String comp = pkg + "/" + shortClassName(pkg, act.name);
+
+                String label = null;
+                try {
+                    CharSequence cs = act.loadLabel(pm);
+                    if (cs != null) label = cs.toString().trim();
+                } catch (Throwable ignored) {}
+                // 活动没设 label 时 loadLabel 会退回类名，这种不算有效名称，改用应用名
+                if (label != null && (label.isEmpty() || isClassNameLike(label, pkg, act.name))) label = null;
+                if (label == null) {
+                    try {
+                        CharSequence cs = pm.getApplicationLabel(ai);
+                        if (cs != null) label = cs.toString().trim();
+                    } catch (Throwable ignored) {}
+                }
+                // 应用名也拿不到（同样是类名）就跳过这个候选，不收录没有可读名称的入口
+                if (label == null || label.isEmpty() || isClassNameLike(label, pkg, act.name)) continue;
+
+                return new HiddenEntry(comp, label);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 名称是否只是类名 / 包名（label 资源缺失时的回退值），这类名称不该展示在列表里 */
+    private static boolean isClassNameLike(String label, String pkg, String actName) {
+        if (label == null) return true;
+        if (label.equals(pkg) || label.equals(actName)) return true;
+        return label.startsWith(pkg + ".");
+    }
+
+    /** com.miui.misound.HeadsetSettingsActivity → .HeadsetSettingsActivity（与系统 Brief 格式一致） */
+    private static String shortClassName(String pkg, String cls) {
+        if (cls.startsWith(pkg + ".")) return cls.substring(pkg.length());
+        return cls;
     }
 
     private static String safeName(String pkg) {
