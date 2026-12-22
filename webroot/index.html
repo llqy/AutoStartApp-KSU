@@ -76,6 +76,20 @@
       <div class="summary" id="summaryLine">正在读取配置…</div>
     </div>
 
+    <div class="sys-bar" id="silentBar">
+      <div class="sys-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="3.5" stroke="currentColor" stroke-width="2"/><path d="M8.6 9.6l6.8 4.8M8.8 14.2l6.4-4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="sys-main">
+        <div class="sys-title">静默启动（不显示界面）</div>
+        <div class="sys-sub" id="silentSub">后台虚拟屏幕运行，手机屏幕不显示界面</div>
+      </div>
+      <label class="switch sm">
+        <input type="checkbox" id="chkHeadless" aria-label="静默启动">
+        <span class="slider"></span>
+      </label>
+    </div>
+
     <div class="list-tools">
       <div class="search">
         <svg class="search-ico" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.2-3.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>

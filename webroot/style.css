@@ -295,6 +295,7 @@ body { min-height: 100vh; }
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
   background: linear-gradient(0deg, var(--accent-soft), var(--accent-soft)), var(--card);
 }
+#silentBar { margin-top: -8px; }
 .sys-ico {
   width: 30px; height: 30px; border-radius: 9px; flex: none;
   display: flex; align-items: center; justify-content: center;

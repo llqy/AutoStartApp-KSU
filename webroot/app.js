@@ -16,6 +16,7 @@
     filter: 'all',
     query: '',
     showSys: false,          // 是否显示系统应用（开关状态记忆在 localStorage）
+    headless: true,          // 静默启动：App 在隐藏虚拟屏幕中运行，手机屏幕不显示界面（保存在 config.conf 的 headless=）
     tab: 'apps',
     busy: false,
     appsLoaded: false,
@@ -171,6 +172,7 @@
     var set = new Set();
     var enable = true;
     var delay = 15;
+    var headless = true;
     String(text).split(/\r?\n/).forEach(function (line) {
       line = line.trim();
       if (!line || line.charAt(0) === '#') return;
@@ -178,6 +180,8 @@
         enable = line.slice(7).trim() === '1';
       } else if (line.indexOf('delay=') === 0) {
         delay = clampDelay(line.slice(6));
+      } else if (line.indexOf('headless=') === 0) {
+        headless = line.slice(9).trim() !== '0';
       } else if (line.indexOf('pkg=') === 0) {
         var p = line.slice(4).trim();
         if (p && !set.has(p)) { set.add(p); selected.push(p); }
@@ -185,6 +189,7 @@
     });
     state.enable = enable;
     state.delay = delay;
+    state.headless = headless;
     state.selected = selected;
     state.selectedSet = set;
   }
@@ -196,6 +201,7 @@
     if (!b64) {
       state.enable = true;
       state.delay = 15;
+      state.headless = true;
       state.selected = [];
       state.selectedSet = new Set();
       return true;
@@ -209,7 +215,7 @@
   }
 
   function buildConfigText() {
-    var lines = ['# AutoStart App 配置', 'enable=' + (state.enable ? '1' : '0'), 'delay=' + clampDelay(state.delay)];
+    var lines = ['# AutoStart App 配置', 'enable=' + (state.enable ? '1' : '0'), 'delay=' + clampDelay(state.delay), 'headless=' + (state.headless ? '1' : '0')];
     state.selected.forEach(function (p) { lines.push('pkg=' + p); });
     return lines.join('\n') + '\n';
   }
@@ -482,6 +488,13 @@
         : '已识别 ' + sysN + ' 个系统应用/组件' + compNote;
     }
 
+    // 静默启动（虚拟屏幕）开关
+    $('chkHeadless').checked = !!state.headless;
+    $('silentBar').classList.toggle('on', !!state.headless);
+    $('silentSub').textContent = state.headless
+      ? '后台虚拟屏幕运行，手机屏幕不显示界面'
+      : '正常启动：会在屏幕上打开 App 界面';
+
     var delayInput = $('inpDelay');
     if (document.activeElement !== delayInput) delayInput.value = String(state.delay);
 
@@ -496,7 +509,7 @@
     } else if (n === 0) {
       sum.innerHTML = '尚未选择应用：在下方列表勾选需要自启的 App，然后点「保存配置」';
     } else {
-      sum.innerHTML = '开机完成后延迟 <b>' + state.delay + '</b> 秒，依次启动 <b>' + n + '</b> 个应用（间隔约 2 秒）';
+      sum.innerHTML = '开机完成后延迟 <b>' + state.delay + '</b> 秒，依次' + (state.headless ? '<b>静默</b>' : '') + '启动 <b>' + n + '</b> 个应用（间隔约 2 秒）' + (state.headless ? '，屏幕不显示界面' : '');
     }
   }
 
@@ -678,6 +691,12 @@
       updateCounts();
       renderList();
       if (state.showSys && state.appsLoaded) toast('已显示 ' + countSysApps() + ' 个系统应用/组件');
+    });
+
+    $('chkHeadless').addEventListener('change', function (e) {
+      state.headless = !!e.target.checked;
+      updateCounts();
+      toast(state.headless ? '已开启静默启动，保存后生效' : '已关闭静默启动，保存后生效');
     });
 
     var delayInput = $('inpDelay');
