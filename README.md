@@ -181,10 +181,12 @@ zip -r ../AutoStartApp-KSU-v1.3.0.zip . \
   - 实测：重启后在首次解锁约 18 秒（解锁后等待 3 秒 + 延迟 15 秒）自动依次拉起「时钟」→「设置」，日志记录 `成功 2 个，失败 0 个`
   - v1.2.0 的 DEX 扫描实测：共 577 个可启动条目（550 个用户应用 + 27 个系统应用/组件，其中 19 个为无桌面图标的隐藏系统入口，如「音质音效」`com.miui.misound/.HeadsetSettingsActivity`）；生成 576 个图标，约 19 秒
   - v1.2.0 隐藏入口的开关过滤、勾选、保存（写入组件名）、「已选」页签、立即启动结果弹窗与配置回显通过无头浏览器 + mock `ksu` 验证
-  - v1.3.0 的静默启动开关（默认开启、切换、保存 `headless=0/1`、摘要文案）通过无头浏览器 + mock `ksu` 验证；**静默启动（虚拟屏幕 + `am start --display`）尚待真机验证**
+  - v1.3.0 的静默启动开关（默认开启、切换、保存 `headless=0/1`、摘要文案）通过无头浏览器 + mock `ksu` 验证
 - 设备 2：Redmi K50（22041211AC / rubens），Android 17 / HyperOS 4.0（OS4.0.5.0）
   - v1.1.0 的 DEX 扫描实测：共 138 个可启动应用，其中系统应用 20 个（8 个系统分区应用 + 12 个 `/data/app` 预装应用）；刷新约 5 秒，生成 136 个图标（2 个使用 MIUI `SymbolDrawable` 的应用跳过，显示首字母占位）
   - WebUI 的开关交互（列表过滤、系统徽标、localStorage 记忆、搜索空状态提示、「已选」页签）通过无头浏览器 + mock `ksu` 验证
+  - v1.3.0 真机实测（静默启动）：守护进程输出 `HEADLESS_READY display=2 w=540 h=1200 dpi=240 pid=... uid=0`，`dumpsys display` 可见虚拟屏幕 `autostart-headless`（`FLAG_PRIVATE`、`FLAG_OWN_CONTENT_ONLY`、`canHostTasks`）；「设置」「ShortX」经 `am start --user 0 --display 2` 启动后位于 Display #2 且为 topResumed，物理屏幕 Display #0 仍停留在桌面，锁屏 / 息屏状态下启动不会点亮屏幕；旧配置不含 `headless=` 时默认静默生效；`ctl.sh save` 可写入 `headless=0`；模拟重启残留 pid 指向被复用的 PID 1 时不会误杀并重建新虚拟屏幕（display=3）
+  - v1.3.0 DEX 扫描实测：共 169 个可启动条目（含 51 个系统应用/组件、其中 31 个隐藏系统入口），生成 167 个图标，约 2.2 秒
 
 ## 已知限制 / 注意
 
