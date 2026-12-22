@@ -85,7 +85,8 @@ cmd_save() {
         ;;
       pkg=*)
         p=${line#pkg=}
-        case "$p" in ''|*[!A-Za-z0-9._]*) ok=0 ;; esac
+        # 普通应用写包名；隐藏系统入口写组件名（如 com.miui.misound/.HeadsetSettingsActivity）
+        case "$p" in ''|*[!A-Za-z0-9._/$]*) ok=0 ;; esac
         ;;
       *) ok=0 ;;
     esac
@@ -109,7 +110,10 @@ launch_pkg() {
     *) tname="手动" ;;
   esac
 
-  comp=$(cmd package resolve-activity --brief "$pkg" 2>/dev/null | tail -n 1)
+  case "$pkg" in
+    */*) comp="$pkg" ;;   # 隐藏系统入口：配置里直接存的是组件名 pkg/.Activity
+    *) comp=$(cmd package resolve-activity --brief "$pkg" 2>/dev/null | tail -n 1) ;;
+  esac
   case "$comp" in
     *" "*) comp="" ;;
     */*) ;;
@@ -127,7 +131,10 @@ launch_pkg() {
 
   out2=""
   if [ "$ok" != "1" ]; then
-    out2=$(monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 2>&1)
+    case "$pkg" in
+      */*) out2="skip:component" ;;
+      *) out2=$(monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 2>&1) ;;
+    esac
     case "$out2" in
       *"Events injected: 1"*) ok=1 ;;
     esac
