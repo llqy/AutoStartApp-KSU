@@ -16,6 +16,61 @@ ICONS=$WEB/icons
 
 mkdir -p "$DATA"
 
+# ---------- 静默启动（隐藏虚拟屏幕）守护进程 ----------
+HL_PID_FILE=$DATA/headless.pid
+HL_DISPLAY_FILE=$DATA/headless.display
+HL_LOG=$DATA/headless.log
+HL_DISPLAY=""
+
+# 守护进程是否还活着（pid 存在且确实是 com.autostart.Headless）
+headless_alive() {
+  [ -f "$HL_PID_FILE" ] || return 1
+  hpid=$(cat "$HL_PID_FILE" 2>/dev/null | tr -d ' \r\n')
+  case "$hpid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -d "/proc/$hpid" ] || return 1
+  grep -q "com.autostart.Headless" "/proc/$hpid/cmdline" 2>/dev/null || return 1
+  return 0
+}
+
+# 确保虚拟屏幕守护进程在运行，成功后 HL_DISPLAY = 虚拟屏幕 id
+ensure_headless() {
+  if headless_alive; then
+    hd=$(cat "$HL_DISPLAY_FILE" 2>/dev/null | tr -d ' \r\n')
+    case "$hd" in
+      ''|*[!0-9]*) ;;
+      *) HL_DISPLAY="$hd"; return 0 ;;
+    esac
+  fi
+  # 清理失效的旧进程/旧状态后重新拉起
+  if [ -f "$HL_PID_FILE" ]; then
+    oldpid=$(cat "$HL_PID_FILE" 2>/dev/null | tr -d ' \r\n')
+    case "$oldpid" in
+      ''|*[!0-9]*) ;;
+      *) kill "$oldpid" 2>/dev/null ;;
+    esac
+  fi
+  rm -f "$HL_DISPLAY_FILE" "$HL_PID_FILE"
+  [ -f "$DEX" ] || { echo "ERR:no-dex"; return 1; }
+  # 三个标准流全部重定向：后台常驻也不占用调用方的输出管道（WebUI 的 ksu.exec 才能正常返回）
+  CLASSPATH="$DEX" /system/bin/app_process /system/bin com.autostart.Headless "$HL_DISPLAY_FILE" "$HL_PID_FILE" </dev/null >/dev/null 2>>"$HL_LOG" &
+  bg=$!
+  n=0
+  while [ "$n" -lt 20 ]; do
+    sleep 1
+    n=$((n + 1))
+    if [ -s "$HL_DISPLAY_FILE" ]; then
+      hd=$(cat "$HL_DISPLAY_FILE" 2>/dev/null | tr -d ' \r\n')
+      case "$hd" in
+        ''|*[!0-9]*) ;;
+        *) HL_DISPLAY="$hd"; return 0 ;;
+      esac
+    fi
+    # 进程已退出就不用再等了
+    [ -d "/proc/$bg" ] || break
+  done
+  return 1
+}
+
 log_line() {
   echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"
   cnt=$(wc -l < "$LOG" 2>/dev/null)
@@ -29,12 +84,14 @@ log_line() {
 read_conf() {
   C_ENABLE=1
   C_DELAY=15
+  C_HEADLESS=1
   C_PKGS=""
   if [ -f "$CONF" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
         enable=*) C_ENABLE=${line#enable=} ;;
         delay=*) C_DELAY=${line#delay=} ;;
+        headless=*) C_HEADLESS=${line#headless=} ;;
         pkg=*) C_PKGS="$C_PKGS ${line#pkg=}" ;;
       esac
     done < "$CONF"
@@ -42,6 +99,7 @@ read_conf() {
   case "$C_ENABLE" in 0|1) ;; *) C_ENABLE=1 ;; esac
   case "$C_DELAY" in ''|*[!0-9]*) C_DELAY=15 ;; esac
   [ "$C_DELAY" -gt 180 ] && C_DELAY=180
+  case "$C_HEADLESS" in 0|1) ;; *) C_HEADLESS=1 ;; esac
 }
 
 cmd_status() {
@@ -79,6 +137,7 @@ cmd_save() {
     case "$line" in
       ''|'#'*) continue ;;
       enable=0|enable=1) ;;
+      headless=0|headless=1) ;;
       delay=*)
         d=${line#delay=}
         case "$d" in ''|*[!0-9]*) ok=0 ;; esac
@@ -123,14 +182,23 @@ launch_pkg() {
   ok=0
   out=""
   if [ -n "$comp" ]; then
-    out=$(am start --user 0 -n "$comp" 2>&1)
+    if [ "$C_HEADLESS" = "1" ]; then
+      # 静默启动：把 Activity 启动到隐藏的虚拟屏幕上，物理屏幕不会出现界面
+      if ensure_headless; then
+        out=$(am start --user 0 --display "$HL_DISPLAY" -n "$comp" 2>&1)
+      else
+        out="ERR:headless display unavailable (see headless.log)"
+      fi
+    else
+      out=$(am start --user 0 -n "$comp" 2>&1)
+    fi
     case "$out" in
       *Starting:*|*Warning:*) ok=1 ;;
     esac
   fi
 
   out2=""
-  if [ "$ok" != "1" ]; then
+  if [ "$ok" != "1" ] && [ "$C_HEADLESS" != "1" ]; then
     case "$pkg" in
       */*) out2="skip:component" ;;
       *) out2=$(monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 2>&1) ;;
