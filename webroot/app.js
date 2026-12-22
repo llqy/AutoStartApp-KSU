@@ -12,7 +12,7 @@
     selected: [],            // 保持选择顺序（也是开机启动顺序）
     selectedSet: new Set(),
     apps: [],
-    byPkg: Object.create(null),
+    byKey: Object.create(null),   // key = 组件名（隐藏入口）或包名
     filter: 'all',
     query: '',
     showSys: false,          // 是否显示系统应用（开关状态记忆在 localStorage）
@@ -238,25 +238,28 @@
     var data = await res.json();
     var list = (data && data.apps) ? data.apps : [];
     var apps = [];
-    var byPkg = Object.create(null);
+    var byKey = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var a = list[i];
       if (!a || !a.p) continue;
+      var comp = a.c ? String(a.c) : '';   // 隐藏系统入口（无桌面图标）的完整组件名
       var item = {
+        key: comp || a.p,                  // 勾选/保存用的唯一标识
         pkg: a.p,
+        comp: comp,
         label: (a.n && String(a.n).trim()) ? String(a.n) : a.p,
         sys: a.s === 1,
         icon: a.i || ''
       };
       apps.push(item);
-      byPkg[item.pkg] = item;
+      byKey[item.key] = item;
     }
     apps.sort(function (x, y) {
       var c = x.label.localeCompare(y.label, 'zh-Hans-CN');
-      return c !== 0 ? c : x.pkg.localeCompare(y.pkg);
+      return c !== 0 ? c : x.key.localeCompare(y.key);
     });
     state.apps = apps;
-    state.byPkg = byPkg;
+    state.byKey = byKey;
     state.appsLoaded = true;
   }
 
@@ -278,9 +281,9 @@
       var a = state.apps[i];
       // 「显示系统应用」关闭时，「全部」里不显示系统应用；「已选」始终显示已选的全部应用（含系统应用）
       if (a.sys && !state.showSys && state.filter !== 'selected') continue;
-      if (state.filter === 'selected' && !state.selectedSet.has(a.pkg)) continue;
+      if (state.filter === 'selected' && !state.selectedSet.has(a.key)) continue;
       if (q) {
-        var hit = a.label.toLowerCase().indexOf(q) !== -1 || a.pkg.toLowerCase().indexOf(q) !== -1;
+        var hit = a.label.toLowerCase().indexOf(q) !== -1 || a.pkg.toLowerCase().indexOf(q) !== -1 || a.comp.toLowerCase().indexOf(q) !== -1;
         if (!hit) continue;
       }
       out.push(a);
@@ -289,9 +292,9 @@
       // 配置里存在但当前未找到（已卸载）的包，也显示出来，方便取消
       for (var j = 0; j < state.selected.length; j++) {
         var p = state.selected[j];
-        if (state.byPkg[p]) continue;
+        if (state.byKey[p]) continue;
         if (q && p.toLowerCase().indexOf(q) === -1) continue;
-        out.push({ pkg: p, label: '未安装 / 未知应用', sys: false, icon: '', missing: true });
+        out.push({ key: p, pkg: p, comp: '', label: '未安装 / 未知应用', sys: false, icon: '', missing: true });
       }
     }
     return out;
@@ -303,6 +306,13 @@
     return n;
   }
 
+  /** 无桌面图标的隐藏系统组件数量（如 音质音效） */
+  function countCompApps() {
+    var n = 0;
+    for (var i = 0; i < state.apps.length; i++) if (state.apps[i].comp) n++;
+    return n;
+  }
+
   /** 当前搜索词在「被隐藏的系统应用」里是否有匹配（用于空列表提示） */
   function hasHiddenSysMatch() {
     if (state.showSys) return false;
@@ -311,19 +321,19 @@
       var a = state.apps[i];
       if (!a.sys) continue;
       if (!q) return true;
-      if (a.label.toLowerCase().indexOf(q) !== -1 || a.pkg.toLowerCase().indexOf(q) !== -1) return true;
+      if (a.label.toLowerCase().indexOf(q) !== -1 || a.pkg.toLowerCase().indexOf(q) !== -1 || a.comp.toLowerCase().indexOf(q) !== -1) return true;
     }
     return false;
   }
 
   function makeRow(app) {
     var row = document.createElement('div');
-    row.className = 'app-row' + (state.selectedSet.has(app.pkg) ? ' selected' : '');
-    row.dataset.pkg = app.pkg;
+    row.className = 'app-row' + (state.selectedSet.has(app.key) ? ' selected' : '');
+    row.dataset.pkg = app.key;
 
     var ico = document.createElement('div');
     ico.className = 'app-ico';
-    ico.style.setProperty('--h', String(hueOf(app.pkg)));
+    ico.style.setProperty('--h', String(hueOf(app.key)));
     var letter = document.createElement('span');
     letter.className = 'letter';
     letter.textContent = firstChar(app.label);
@@ -348,13 +358,14 @@
     name.appendChild(nm);
     if (app.sys) {
       var badge = document.createElement('span');
-      badge.className = 'badge-sys';
-      badge.textContent = '系统';
+      badge.className = 'badge-sys' + (app.comp ? ' badge-comp' : '');
+      badge.textContent = app.comp ? '系统组件' : '系统';
+      if (app.comp) badge.title = '无桌面图标的系统隐藏入口，按组件名直接启动';
       name.appendChild(badge);
     }
     var pkg = document.createElement('div');
     pkg.className = 'app-pkg';
-    pkg.textContent = app.pkg;
+    pkg.textContent = app.comp || app.pkg;
     txt.appendChild(name);
     txt.appendChild(pkg);
 
@@ -377,9 +388,10 @@
       if (state.query.trim()) txt += ' · 匹配 ' + count + ' 个';
     } else {
       var sysTotal = countSysApps();
+      var compTotal = countCompApps();
       var userTotal = state.apps.length - sysTotal;
       if (state.showSys) {
-        txt = '共 ' + state.apps.length + ' 个可启动应用（含 ' + sysTotal + ' 个系统应用）';
+        txt = '共 ' + state.apps.length + ' 个可启动条目（含 ' + sysTotal + ' 个系统应用，其中 ' + compTotal + ' 个隐藏组件）';
       } else {
         txt = '共 ' + userTotal + ' 个用户应用';
       }
@@ -411,22 +423,26 @@
     }
   }
 
-  function findRow(pkg) {
-    return document.querySelector('.app-row[data-pkg="' + cssEsc(pkg) + '"]');
+  function findRow(key) {
+    var rows = document.querySelectorAll('#appList .app-row');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.pkg === key) return rows[i];
+    }
+    return null;
   }
 
-  function togglePkg(pkg) {
-    var row = findRow(pkg);
-    if (state.selectedSet.has(pkg)) {
-      state.selectedSet.delete(pkg);
-      state.selected = state.selected.filter(function (p) { return p !== pkg; });
+  function toggleKey(key) {
+    var row = findRow(key);
+    if (state.selectedSet.has(key)) {
+      state.selectedSet.delete(key);
+      state.selected = state.selected.filter(function (p) { return p !== key; });
       if (row) {
         if (state.filter === 'selected') row.parentNode.removeChild(row);
         else row.classList.remove('selected');
       }
     } else {
-      state.selectedSet.add(pkg);
-      state.selected.push(pkg);
+      state.selectedSet.add(key);
+      state.selected.push(key);
       if (row) row.classList.add('selected');
     }
     updateCounts();
@@ -459,9 +475,11 @@
       sysSub.textContent = '打开后可在列表中勾选系统预装应用';
     } else {
       var sysN = countSysApps();
+      var compN = countCompApps();
+      var compNote = compN > 0 ? '（含 ' + compN + ' 个隐藏组件）' : '';
       sysSub.textContent = state.showSys
-        ? '已显示全部系统应用（共 ' + sysN + ' 个）'
-        : '已识别 ' + sysN + ' 个系统应用，打开后可在列表中勾选';
+        ? '已显示 ' + sysN + ' 个系统应用/组件'
+        : '已识别 ' + sysN + ' 个系统应用/组件' + compNote;
     }
 
     var delayInput = $('inpDelay');
@@ -515,7 +533,7 @@
       body.appendChild(d);
     }
     res.items.forEach(function (it) {
-      var app = state.byPkg[it.pkg];
+      var app = state.byKey[it.pkg];
       var div = document.createElement('div');
       div.className = 'result-item ' + (it.ok ? 'ok' : 'fail');
       var st = document.createElement('div');
@@ -579,7 +597,7 @@
         await loadApps();
         renderList();
         updateCounts();
-        toast('应用列表已更新：' + state.apps.length + ' 个应用（含 ' + countSysApps() + ' 个系统应用）');
+        toast('应用列表已更新：' + state.apps.length + ' 个条目（含 ' + countSysApps() + ' 个系统应用，其中 ' + countCompApps() + ' 个隐藏组件）');
       } catch (e) {
         toast('读取新列表失败：' + e.message);
       }
@@ -659,7 +677,7 @@
       writeSysPref(state.showSys);
       updateCounts();
       renderList();
-      if (state.showSys && state.appsLoaded) toast('已显示 ' + countSysApps() + ' 个系统应用');
+      if (state.showSys && state.appsLoaded) toast('已显示 ' + countSysApps() + ' 个系统应用/组件');
     });
 
     var delayInput = $('inpDelay');
@@ -719,7 +737,7 @@
     $('appList').addEventListener('click', function (e) {
       var row = e.target.closest('.app-row');
       if (!row) return;
-      togglePkg(row.dataset.pkg);
+      toggleKey(row.dataset.pkg);
     });
 
     $('btnSave').addEventListener('click', function () { saveConfig(true); });

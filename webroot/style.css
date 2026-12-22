@@ -368,6 +368,16 @@ body { min-height: 100vh; }
   background: var(--accent-soft);
   letter-spacing: 0.3px;
 }
+.badge-sys.badge-comp {
+  color: #0e9384;
+  background: rgba(14, 147, 132, 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  .badge-sys.badge-comp {
+    color: #2dd4bf;
+    background: rgba(45, 212, 191, 0.16);
+  }
+}
 .app-pkg {
   font-size: 11.5px; color: var(--text-3); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
